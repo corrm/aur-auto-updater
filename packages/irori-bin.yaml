@@ -1,0 +1,43 @@
+pkgname: irori-bin
+aur_repo: irori-bin
+pkgdesc: Every game you own, around one fire - native game launcher
+url: https://irori.app
+license: [GPL-3.0-or-later]
+
+arch:
+  - x86_64
+  - aarch64
+
+depends:
+  - fuse2
+  - fontconfig
+  - freetype2
+  - gcc-libs
+  - glibc
+  - libxcb
+  - systemd-libs
+  - vulkan-icd-loader
+  - wayland
+
+# The AppImage bundles irori-sign-in but not the GTK/WebKit libraries it loads.
+optdepends:
+  - "webkit2gtk-4.1: store sign-in window (a Web API key or browser sign-in works without it)"
+  - "umu-launcher: run Windows games with umu"
+  - "wine: run Windows games with the system Wine"
+  - "gamemode: GameMode while playing"
+  - "mangohud: MangoHud overlay"
+
+conflicts: [irori]
+provides: [irori]
+
+upstream:
+  provider: github
+  repo: irori-app/irori
+  asset_regex: ^Irori-${pkgver}-${arch}\.AppImage$
+
+type: appimage
+appimage:
+  appimage_name: Irori-${pkgver}-${arch}.AppImage
+  binary_name: irori
+  desktop: true
+  icons: true
