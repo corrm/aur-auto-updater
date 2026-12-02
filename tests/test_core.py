@@ -1353,3 +1353,133 @@ class TestCgitStaleness:
         assert build_module.build("packages/buzz-appimage.yaml") is None
 
 
+class TestMultiArchAppImage:
+    """A multi-arch AppImage needs one source per architecture.
+
+    makepkg picks source_$CARCH/sha256sums_$CARCH at build time, so a single shared
+    source silently ships (and runs) the x86_64 binary on aarch64.
+    """
+
+    CFG: dict[str, Any] = {
+        "pkgname": "demo-bin",
+        "aur_repo": "demo-bin",
+        "type": "appimage",
+        "arch": ["x86_64", "aarch64"],
+        "pkgdesc": "demo",
+        "url": "https://example.com",
+        "license": ["MIT"],
+        "appimage": {
+            "appimage_name": "Demo-${pkgver}-${arch}.AppImage",
+            "binary_name": "demo",
+            "desktop": True,
+            "icons": True,
+        },
+        "upstream": {
+            "provider": "github",
+            "repo": "owner/demo",
+            "asset_regex": r"^Demo-${pkgver}-${arch}\.AppImage$",
+        },
+    }
+
+    SOURCES: dict[str, dict[str, Any]] = {
+        "x86_64": {
+            "name": "Demo-${pkgver}-x86_64.AppImage",
+            "url": "https://example.com/v1.0/Demo-1.0-x86_64.AppImage",
+            "sha256": "a" * 64,
+        },
+        "aarch64": {
+            "name": "Demo-${pkgver}-aarch64.AppImage",
+            "url": "https://example.com/v1.0/Demo-1.0-aarch64.AppImage",
+            "sha256": "b" * 64,
+        },
+    }
+
+    def render(self, sources: dict[str, dict[str, Any]] | None = None) -> str:
+        return build_module.render_pkgbuild(
+            self.CFG, "1.0", 1, "https://example.com/ignored.AppImage", "ignored", sources,
+        )
+
+    def test_each_architecture_gets_its_own_source(self) -> None:
+        pkgbuild = self.render(self.SOURCES)
+        assert ('source_x86_64=("${_appimage_x86_64}::'
+                "https://example.com/v1.0/Demo-1.0-x86_64.AppImage\")") in pkgbuild
+        assert ('source_aarch64=("${_appimage_aarch64}::'
+                "https://example.com/v1.0/Demo-1.0-aarch64.AppImage\")") in pkgbuild
+        # No single shared source/sum pair may survive.
+        assert not re.search(r"^(source|sha256sums)=", pkgbuild, re.MULTILINE)
+
+    def test_each_architecture_gets_its_own_checksum(self) -> None:
+        pkgbuild = self.render(self.SOURCES)
+        assert f"sha256sums_x86_64=('{'a' * 64}')" in pkgbuild
+        assert f"sha256sums_aarch64=('{'b' * 64}')" in pkgbuild
+
+    def test_appimage_is_resolved_for_the_architecture_being_built(self) -> None:
+        pkgbuild = self.render(self.SOURCES)
+        assert 'x86_64) _appimage="${_appimage_x86_64}" ;;' in pkgbuild
+        assert 'aarch64) _appimage="${_appimage_aarch64}" ;;' in pkgbuild
+        assert 'noextract=("${_appimage}")' in pkgbuild
+
+    def test_single_arch_render_is_unchanged(self) -> None:
+        pkgbuild = self.render(None)
+        assert '_appimage="Demo-${pkgver}-${arch}.AppImage"' in pkgbuild
+        assert 'sha256sums=(\'ignored\')' in pkgbuild
+        assert "source_x86_64" not in pkgbuild
+
+    def test_checksums_alone_are_not_a_packaging_change(self) -> None:
+        """A stale checksum must not force a pkgrel bump on a multi-arch package."""
+        older = dict(self.SOURCES)
+        older["aarch64"] = {**self.SOURCES["aarch64"], "sha256": "c" * 64}
+        assert (build_module._pkgbuild_signature(self.render(self.SOURCES))
+                == build_module._pkgbuild_signature(self.render(older)))
+
+    def test_sources_are_named_after_the_asset_with_symbolic_version(
+        self, monkeypatch: Any,
+    ) -> None:
+        seen: list[str] = []
+
+        def fake_fetch(cfg: dict[str, Any]) -> tuple[str, str, int, str]:
+            arch = cfg["arch"][0]
+            seen.append(arch)
+            return ("1.0", f"https://example.com/v1.0/Demo-1.0-{arch}.AppImage", 7, arch)
+
+        monkeypatch.setattr(build_module, "fetch", fake_fetch)
+        sources = build_module.fetch_appimage_sources(self.CFG)
+
+        assert seen == ["x86_64", "aarch64"]
+        assert sources["aarch64"]["name"] == "Demo-${pkgver}-aarch64.AppImage"
+        assert sources["x86_64"]["sha256"] == "x86_64"
+        assert sources["x86_64"]["tag"] == "1.0"
+
+    def test_architectures_on_different_releases_are_rejected(
+        self, monkeypatch: Any,
+    ) -> None:
+        tags = iter(["1.0", "1.1"])
+        monkeypatch.setattr(
+            build_module, "fetch",
+            lambda cfg: (next(tags), "https://example.com/x.AppImage", None, None))
+
+        with pytest.raises(RuntimeError, match="different releases"):
+            build_module.fetch_appimage_sources(self.CFG)
+
+    def test_irori_bin_publishes_both_architectures(self, monkeypatch: Any) -> None:
+        """End to end: the config reaches render() with a source for each architecture."""
+        repo = Path(__file__).resolve().parent.parent
+        monkeypatch.chdir(repo)
+        cfg = yaml.safe_load((repo / "packages" / "irori-bin.yaml").read_text())
+        assert cfg["arch"] == ["x86_64", "aarch64"]
+
+        def fake_fetch(cfg: dict[str, Any]) -> tuple[str, str, int, str]:
+            arch = cfg["arch"][0]
+            return ("1.4.1", f"https://github.com/irori-app/irori/releases/download/v1.4.1/"
+                            f"Irori-1.4.1-{arch}.AppImage", 1, arch * 8)
+
+        monkeypatch.setattr(build_module, "fetch", fake_fetch)
+        monkeypatch.setattr(build_module.aur, "info", lambda pkgname: None)
+
+        assert build_module.build("packages/irori-bin.yaml", dry_run=True) == {
+            "pkgname": "irori-bin", "status": "created"}
+
+        pkgbuild = (repo / "build" / "irori-bin" / "PKGBUILD").read_text()
+        assert "arch=(x86_64 aarch64)" in pkgbuild
+        assert "Irori-1.4.1-aarch64.AppImage" in pkgbuild
+        assert f"sha256sums_aarch64=('{'aarch64' * 8}')" in pkgbuild

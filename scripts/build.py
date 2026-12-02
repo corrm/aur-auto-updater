@@ -9,6 +9,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 import requests  # type: ignore[import-untyped]
 import yaml  # type: ignore[import-untyped]
@@ -104,7 +105,48 @@ def sha256(url: str) -> str:
     return checksum
 
 
-def render_pkgbuild(cfg: dict[str, Any], pkgver: str, pkgrel: int, download_url: str, checksum: str) -> str:
+def _asset_filename(url: str) -> str:
+    """Name makepkg saves a downloaded source as: the part before ``::``."""
+    return unquote(urlparse(url).path.rsplit("/", 1)[-1])
+
+
+def fetch_appimage_sources(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Resolve the release asset for every architecture the package declares.
+
+    makepkg selects ``source_$CARCH``/``sha256sums_$CARCH`` per build, so a multi-arch
+    AppImage needs one download per architecture. A single shared source would install
+    (and run) the x86_64 binary on aarch64.
+    """
+    sources: dict[str, dict[str, Any]] = {}
+    for arch in cfg["arch"]:
+        result = fetch({**cfg, "arch": [arch]})
+        tag, url, asset_id, upstream_sha256 = result if len(result) == 4 else (*result, None)
+        name = _asset_filename(url)
+        if tag and tag in name:
+            # Keep the version symbolic in the PKGBUILD so diffs stay readable.
+            name = name.replace(tag, "${pkgver}")
+        sources[arch] = {
+            "url": url,
+            "name": name,
+            "sha256": upstream_sha256,
+            "asset_id": asset_id,
+            "tag": tag,
+        }
+
+    tags = {s["tag"] for s in sources.values()}
+    if len(tags) != 1:
+        raise RuntimeError(f"architectures resolved to different releases: {sorted(tags)}")
+    return sources
+
+
+def render_pkgbuild(
+    cfg: dict[str, Any],
+    pkgver: str,
+    pkgrel: int,
+    download_url: str,
+    checksum: str,
+    arch_sources: dict[str, dict[str, Any]] | None = None,
+) -> str:
     """Render a package's full PKGBUILD text (pure — no writing, no state, no network).
 
     Dispatches to the actions engine for ``type: actions``, otherwise renders the
@@ -148,6 +190,7 @@ def render_pkgbuild(cfg: dict[str, Any], pkgver: str, pkgrel: int, download_url:
         install_files=cfg.get("install_files", []),
         systemd_service=cfg.get("systemd_service", ""),
         extract=(cfg.get("upstream", {}) or {}).get("extract", "none"),
+        arch_sources=arch_sources or {},
     )
 
 
@@ -157,7 +200,7 @@ def _pkgbuild_signature(text: str) -> str:
     Two PKGBUILDs with the same signature package the same thing — only pkgrel or the
     source checksum differs, which never on its own warrants a republish.
     """
-    skip = ("pkgrel=", "sha256sums=", "sha512sums=", "b2sums=", "md5sums=")
+    skip = ("pkgrel=", "sha256sums", "sha512sums", "b2sums", "md5sums")
     return "\n".join(
         s for s in (line.strip() for line in text.splitlines())
         if s and not s.startswith(skip)
@@ -230,13 +273,26 @@ def build(pkgfile: str, dry_run: bool = False) -> dict[str, str] | None:
         print(f"[{pkgname}] 📦 Last known version: {last_version}")
 
     try:
-        fetch_result = fetch(cfg)
-        # Handle both 3-tuple (old) and 4-tuple (new with sha256)
-        if len(fetch_result) == 4:
-            tag, url, asset_id, upstream_sha256 = fetch_result
+        # A multi-arch AppImage is one release asset per architecture; resolve them all
+        # and treat the first (the primary architecture) as the package's version.
+        arch_sources = (
+            fetch_appimage_sources(cfg)
+            if cfg.get("type") == "appimage" and len(cfg.get("arch") or []) > 1
+            else None
+        )
+        if arch_sources:
+            primary = arch_sources[cfg["arch"][0]]
+            tag, url, asset_id, upstream_sha256 = (
+                primary["tag"], primary["url"], primary["asset_id"], primary["sha256"]
+            )
         else:
-            tag, url, asset_id = fetch_result
-            upstream_sha256 = None
+            fetch_result = fetch(cfg)
+            # Handle both 3-tuple (old) and 4-tuple (new with sha256)
+            if len(fetch_result) == 4:
+                tag, url, asset_id, upstream_sha256 = fetch_result
+            else:
+                tag, url, asset_id = fetch_result
+                upstream_sha256 = None
 
         print(f"[{pkgname}] 🌐 Fetched upstream version: {tag}")
         print(f"[{pkgname}] 🔗 Download URL: {url}")
@@ -249,7 +305,7 @@ def build(pkgfile: str, dry_run: bool = False) -> dict[str, str] | None:
 
         # Render what we WOULD publish (pkgrel/checksum-agnostic) to get a comparable
         # signature. Cheap — no source download happens for this comparison render.
-        compare = render_pkgbuild(cfg, pkgver, 1, url, upstream_sha256 or "SKIP")
+        compare = render_pkgbuild(cfg, pkgver, 1, url, upstream_sha256 or "SKIP", arch_sources)
         sig = _pkgbuild_signature(compare)
 
         # Authoritative, clone-free decision from what the AUR actually has (RPC for the
@@ -291,8 +347,21 @@ def build(pkgfile: str, dry_run: bool = False) -> dict[str, str] | None:
             print(f"[{pkgname}] 📝 Packaging diff vs AUR:")
             _print_pkgbuild_diff(pkgname, live, compare)
 
-        # Real checksum (download only now that we know we're publishing).
-        if dry_run:
+        # Real checksum (download only now that we know we're publishing). Every
+        # architecture of a multi-arch package has its own source to checksum.
+        if arch_sources is not None:
+            for arch, src in arch_sources.items():
+                if src["sha256"]:
+                    continue
+                if dry_run:
+                    src["sha256"] = "SKIP"
+                else:
+                    print(f"[{pkgname}] 📥 Calculating SHA256 checksum ({arch})...")
+                    src["sha256"] = sha256(src["url"])
+            checksum = arch_sources[cfg["arch"][0]]["sha256"]
+            if dry_run:
+                print(f"[{pkgname}] 🧪 DRY RUN - not downloading sources, not publishing")
+        elif dry_run:
             checksum = upstream_sha256 or "SKIP"
             print(f"[{pkgname}] 🧪 DRY RUN - not downloading sources, not publishing")
         elif upstream_sha256:
@@ -302,7 +371,7 @@ def build(pkgfile: str, dry_run: bool = False) -> dict[str, str] | None:
             checksum = sha256(url)
 
         print(f"[{pkgname}] 🎨 Rendering PKGBUILD (pkgrel={pkgrel})...")
-        rendered = render_pkgbuild(cfg, pkgver, pkgrel, url, checksum)
+        rendered = render_pkgbuild(cfg, pkgver, pkgrel, url, checksum, arch_sources)
 
         os.makedirs(outdir, exist_ok=True)
         pkgbuild_path = outdir / "PKGBUILD"

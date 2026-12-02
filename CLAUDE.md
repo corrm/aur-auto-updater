@@ -101,6 +101,7 @@ uv run pytest tests/ -v
 8. **Update detection (no needless clone)**: `build()` decides whether to publish via two gates — (1) local `state/*.json` match, then (2) the AUR RPC API (`aur.current_version()`, `https://aur.archlinux.org/rpc/v5/info`), which is authoritative and clone-free. A package already at the target pkgver is skipped even if its state file is missing/stale, so the AUR repo is only cloned when there's a real update. The build's decision (created vs updated) is threaded into `publish()` as `is_new`, so the publish step no longer re-derives existence over SSH.
    Comparing *packaging* (not just the version) needs the live PKGBUILD, which `aur.remote_pkgbuild()` reads from cgit. cgit serves a cached copy that can lag the AUR git repo behind a publish (measured at 13+ minutes), and a stale copy is indistinguishable from a real packaging change — so the text is verified against the RPC metadata (`Version` + `Depends`) and re-read from `https://aur.archlinux.org/<pkg>.git` (anonymous HTTPS, depth-1 clone) when they disagree. `--dry-run` honours the same check, otherwise the PR report over-reports.
 9. **Transient AUR failures (maintenance/outage)**: All network-bound git ops (`ls-remote`/`clone`/`pull`/`push`) retry transient errors up to 3× with backoff via `aur._git_run_with_retry` (deterministic errors like `permission denied`/`not found` fail fast). `publish()` reuses the build step's RPC-authoritative created/updated decision (`is_new`) instead of re-deriving existence over SSH, and `exists()` raises `AurUnavailableError` on unreachable/AUR-down instead of guessing "new package".
+10. **Multi-arch AppImages**: with more than one `arch`, `build()` resolves the release asset for *each* architecture (`fetch_appimage_sources`) and the template emits `source_$CARCH`/`sha256sums_$CARCH` plus a `case "${CARCH}"` that selects `_appimage`. A single shared source would install — and run — the x86_64 AppImage on aarch64. In this mode `appimage_name` is ignored (the filename comes from the matched asset, with `${pkgver}` re-symbolised), `arch_map` still applies, and an architecture whose asset is missing fails the package instead of publishing the wrong binary. The first `arch` entry supplies the package version; all architectures must resolve to the same release.
 
 ## Package YAML Structure
 
@@ -127,7 +128,7 @@ debian:
 
 # For appimage type:
 appimage:
-  appimage_name: "${pkgver}.AppImage"
+  appimage_name: "${pkgver}.AppImage"  # ignored when arch lists several (per-asset names win)
   binary_name: myapp
   desktop: true
   icons: true

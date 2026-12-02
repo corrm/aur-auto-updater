@@ -24,10 +24,20 @@ conflicts=({% for d in conflicts %}"{{ d }}"{% if not loop.last %} {% endif %}{%
 {%- if provides %}
 provides=({{ provides | join(' ') }})
 {%- endif %}
+{%- if arch_sources %}
+
+{% for a, s in arch_sources.items() %}_appimage_{{ a }}="{{ s.name }}"
+source_{{ a }}=("${_appimage_{{ a }}}::{{ s.url }}")
+sha256sums_{{ a }}=('{{ s.sha256 or "SKIP" }}')
+{% endfor %}case "${CARCH}" in
+{% for a in arch_sources %}    {{ a }}) _appimage="${_appimage_{{ a }}}" ;;
+{% endfor %}esac
+{% else %}
 
 _appimage="{{ appimage_name }}"
 source=("${_appimage}::{{ download_url }}")
 sha256sums=('{{ sha256 }}')
+{% endif -%}
 noextract=("${_appimage}")
 
 prepare() {
@@ -54,9 +64,11 @@ package() {
     find . -maxdepth 1 -name '*.desktop' -exec \
         install -Dm644 {} "${pkgdir}/usr/share/applications/{{ binary_name }}.desktop" \;
 
-    sed -i "s|Exec=.*|Exec={{ binary_name }} %U|" \
+    # Only the first Exec=/Icon= belong to the launcher entry; desktop actions further
+    # down keep their own commands (e.g. `Exec=app --big-picture`).
+    sed -i '0,/^Exec=/s|^Exec=.*|Exec={{ binary_name }} %U|' \
         "${pkgdir}/usr/share/applications/{{ binary_name }}.desktop"
-    sed -i "s|Icon=.*|Icon={{ binary_name }}|" \
+    sed -i '0,/^Icon=/s|^Icon=.*|Icon={{ binary_name }}|' \
         "${pkgdir}/usr/share/applications/{{ binary_name }}.desktop"
 {%- endif %}
 {%- if icons %}
