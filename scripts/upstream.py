@@ -107,6 +107,23 @@ def _match_asset_in_release(
     return None
 
 
+def github_release_source(repo: str) -> tuple[str, str, None, None]:
+    """Latest GitHub release's source archive, for packages built from a tag tarball.
+
+    Used when the upstream config has no ``asset_regex``: the release tag is the
+    version and the generated tag archive is the source. GitHub does not report a
+    digest for generated archives, so build() downloads and hashes it on publish.
+    """
+    print(f"  [GitHub] 📡 Fetching latest release tag from: {repo}")
+    data = _github_get(f"https://api.github.com/repos/{repo}/releases/latest").json()
+    raw_tag = data["tag_name"]
+    tag = re.sub(r'^[a-zA-Z_-]*v?', '', raw_tag).lstrip('-')
+    url = f"https://github.com/{repo}/archive/refs/tags/{raw_tag}.tar.gz"
+    print(f"  [GitHub] 🏷️  Found tag: {raw_tag}")
+    print(f"  [GitHub] 🔗 Source archive: {url}")
+    return tag, url, None, None
+
+
 def github_latest(repo: str, asset_regex: str, interpolate: dict[str, str] | None = None, arch_map: dict[str, str] | None = None) -> tuple[str | None, str, int | None, str | None]:
     """Fetch latest release info from GitHub.
 
@@ -331,7 +348,9 @@ def fetch(cfg: dict[str, Any]) -> tuple[str | None, str, int | None]:
     print(f"\n[Upstream] 🌍 Fetching from provider: {provider}")
 
     if provider == "github":
-        asset_regex = upstream["asset_regex"]
+        asset_regex = upstream.get("asset_regex")
+        if not asset_regex:
+            return github_release_source(upstream["repo"])
         # Build interpolation dict from cfg
         interpolate: dict[str, str] = {}
         arch = cfg.get("arch", ["any"])

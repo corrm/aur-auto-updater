@@ -92,6 +92,20 @@
         "type": "string"
       }
     },
+    "source_checksums": {
+      "type": "array",
+      "description": "SHA256 checksums for this action's sources, aligned with 'sources'. Omitted entries use SKIP.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "noextract": {
+      "type": "array",
+      "description": "PKGBUILD noextract() entries contributed by this action (Jinja strings).",
+      "items": {
+        "type": "string"
+      }
+    },
     "pkgver": {
       "type": "string",
       "description": "Bash body of the PKGBUILD pkgver() function (Jinja-templated)."

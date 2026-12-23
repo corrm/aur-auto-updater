@@ -122,16 +122,20 @@ def _assemble_functions(bodies: dict[str, list[str]]) -> str:
     return "\n\n".join(out)
 
 
-def render(cfg: dict[str, Any], pkgver: str, pkgrel: int = 1) -> str:
+def render(cfg: dict[str, Any], pkgver: str, pkgrel: int = 1,
+           download_url: str = "", checksum: str = "SKIP") -> str:
     """Render a full PKGBUILD from an ``actions`` package config."""
     # `steps` accumulates each step's outputs so later steps can reference
     # {{ steps['<id>'].outputs.<name> }} in their `with:` values (render-time wiring).
     steps_ctx: dict[str, Any] = {}
     base = {"pkgname": cfg["pkgname"], "pkgver": pkgver,
-            "arch": cfg.get("arch", []), "steps": steps_ctx}
+            "arch": cfg.get("arch", []), "steps": steps_ctx,
+            "download_url": download_url, "checksum": checksum}
     depends = list(cfg.get("depends", []))
     makedepends = list(cfg.get("makedepends", []))
     sources: list[str] = []
+    sha256sums: list[str] = []
+    noextract: list[str] = []
     bodies: dict[str, list[str]] = {p: [] for p in PHASES}
     pkg = cfg["pkgname"]
 
@@ -162,8 +166,24 @@ def render(cfg: dict[str, Any], pkgver: str, pkgrel: int = 1) -> str:
         ctx = {**base, **_resolve_inputs(action, step, base)}
         _dedup_extend(depends, action.get("depends"), ctx)
         _dedup_extend(makedepends, action.get("makedepends"), ctx)
-        for src in action.get("sources", []) or []:
-            sources.append(_tmpl(src, ctx))
+        action_sources = action.get("sources") or []
+        rendered_sources = [_tmpl(src, ctx) for src in action_sources]
+        sources.extend(rendered_sources)
+        action_checksums = action.get("source_checksums")
+        if action_checksums is None:
+            sha256sums.extend(["SKIP"] * len(rendered_sources))
+        else:
+            rendered_checksums = [_tmpl(c, ctx) for c in action_checksums]
+            if len(rendered_checksums) != len(rendered_sources):
+                raise RuntimeError(
+                    f"Action '{name}' declares {len(rendered_checksums)} source_checksums "
+                    f"for {len(rendered_sources)} sources"
+                )
+            sha256sums.extend(rendered_checksums)
+        for item in action.get("noextract") or []:
+            rendered = _tmpl(item, ctx)
+            if rendered not in noextract:
+                noextract.append(rendered)
         for phase in PHASES:
             body = action.get(phase)
             if not body:
@@ -175,10 +195,6 @@ def render(cfg: dict[str, Any], pkgver: str, pkgrel: int = 1) -> str:
         steps_ctx[step_id] = {"outputs": {
             oname: _tmpl(oexpr, ctx) for oname, oexpr in (action.get("outputs") or {}).items()
         }}
-
-    # ponytail: only git sources are used today, all checksummed SKIP.
-    # Add real sha256 resolution here if a non-git source is ever composed in.
-    sha256sums = ["SKIP"] * len(sources)
 
     return Template(TEMPLATE.read_text()).render(
         pkgname=cfg["pkgname"],
@@ -195,6 +211,7 @@ def render(cfg: dict[str, Any], pkgver: str, pkgrel: int = 1) -> str:
         conflicts=cfg.get("conflicts", []),
         provides=cfg.get("provides", []),
         sources=sources,
+        noextract=noextract,
         sha256sums=sha256sums,
         functions=_assemble_functions(bodies),
     )

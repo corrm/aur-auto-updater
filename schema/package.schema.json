@@ -137,7 +137,7 @@
         },
         "asset_regex": {
           "type": "string",
-          "description": "Regex used to match release assets from upstream distributions."
+          "description": "Regex used to match release assets from upstream distributions. Omit it for a type: actions package built from the latest release's source tag archive."
         },
         "extract": {
           "type": "string",

@@ -155,7 +155,7 @@ def render_pkgbuild(
     """
     if cfg["type"] == "actions":
         from actions import render as render_actions
-        return render_actions(cfg, pkgver, pkgrel)
+        return render_actions(cfg, pkgver, pkgrel, download_url=download_url, checksum=checksum)
 
     project_root = Path(__file__).parent.parent
     tmpl_path = select_template(cfg)

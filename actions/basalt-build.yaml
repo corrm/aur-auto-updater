@@ -1,0 +1,48 @@
+name: basalt-build
+description: Configure and build Basalt for one CUDA compute capability.
+inputs:
+  workdir:
+    default: "$srcdir/{{ pkgname }}"
+    type: string
+    description: Basalt source tree
+  build_dir:
+    default: build
+    type: string
+    description: CMake build directory, relative to workdir
+  cuda_architectures:
+    required: true
+    type: string
+    description: Compute capability (e.g. 89 for Ada Lovelace)
+  models:
+    default: all
+    type: string
+    description: BASALT_MODELS default; override at build time with BASALT_MODELS=...
+makedepends:
+  - cmake
+  - ninja
+  - uv
+build: |
+    cd "{{ workdir }}"
+    # The commit stamp runs `git rev-parse`; stop it at $srcdir so a release tarball does
+    # not pick up the packaging repository above it.
+    export GIT_CEILING_DIRECTORIES="$srcdir"
+    # AUR helpers run makepkg through sudo, whose env_reset drops CUDA_PATH and /opt/cuda/bin,
+    # and CMake only searches /usr/local/cuda; name the Arch toolkit explicitly.
+    local cuda_root="${CUDAToolkit_ROOT:-${CUDA_PATH:-/opt/cuda}}"
+    export CUDAToolkit_ROOT="$cuda_root"
+    export PATH="$cuda_root/bin:$PATH"
+    # Passed explicitly because a reused build/ keeps its cached CMAKE_CXX_FLAGS. No
+    # python_env target: package() builds the venv at the installed location.
+    cmake -S . -B "{{ build_dir }}" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/usr \
+      -DCMAKE_CXX_FLAGS="$CXXFLAGS" \
+      -DCMAKE_CUDA_COMPILER="$cuda_root/bin/nvcc" \
+      -DBASALT_MODELS="${BASALT_MODELS:-{{ models }}}" \
+      -DBASALT_PYTHON_ENV=OFF \
+      -DCMAKE_CUDA_ARCHITECTURES={{ cuda_architectures }} \
+      -DCMAKE_SKIP_RPATH=ON \
+      -DBUILD_TESTING=OFF \
+      -DWERROR=OFF
+    # peak nvcc memory scales with the job count: BASALT_JOBS=4 makepkg -si
+    cmake --build "{{ build_dir }}" -- -k 0 -j "${BASALT_JOBS:-$(nproc)}"

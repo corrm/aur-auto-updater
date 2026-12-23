@@ -21,8 +21,13 @@ An action file (`actions/*.yaml`, schema `schema/action.schema.json`) declares:
 - `inputs` — each input is either a scalar default (`ref: HEAD`; `null` = required) or an
   explicit spec: `{default, required, choices, type, description}`. `choices` and `type`
   (`string`/`number`/`boolean`/`array`) are enforced at render time.
-- `makedepends` / `depends` / `sources` — contributed to the package (deduped, Jinja-templated).
+- `makedepends` / `depends` / `sources` / `noextract` — contributed to the package (deduped, Jinja-templated).
+  `source_checksums` aligns with `sources`; omitting it uses `SKIP` (the norm for git sources).
 - `pkgver` / `prepare` / `build` / `package` — Jinja-templated bash appended to that PKGBUILD phase.
+- `render()` also exposes `download_url` and `checksum` from the upstream fetch, so an
+  `archive-source` step can package a release tag tarball with a real SHA256 checksum while
+  the git provider keeps using `SKIP`. A `github` upstream with no `asset_regex` tracks the
+  latest release tag and yields its generated source archive URL.
 - `outputs` — named Jinja strings published as `steps['<id>'].outputs.<name>` for later steps
   to reference in their `with:` values. A step's id defaults to its `uses` name; set `id:` to
   disambiguate. Unknown references are a hard error (StrictUndefined), not a silent empty string.

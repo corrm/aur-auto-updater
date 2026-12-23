@@ -25,6 +25,7 @@ provides=({% for d in provides %}"{{ d }}"{% if not loop.last %} {% endif %}{% e
 {%- endif %}
 
 source=({% for s in sources %}"{{ s }}"{% if not loop.last %} {% endif %}{% endfor %})
-sha256sums=({% for s in sha256sums %}'{{ s }}'{% if not loop.last %} {% endif %}{% endfor %})
+{% if noextract %}noextract=({% for n in noextract %}"{{ n }}"{% if not loop.last %} {% endif %}{% endfor %})
+{% endif %}sha256sums=({% for s in sha256sums %}'{{ s }}'{% if not loop.last %} {% endif %}{% endfor %})
 
 {{ functions }}

@@ -1,0 +1,84 @@
+name: basalt-install
+description: Install a built Basalt tree, its uv venv, /usr/bin symlinks, and the systemd user unit.
+inputs:
+  workdir:
+    default: "$srcdir/{{ pkgname }}"
+    type: string
+    description: Built Basalt source tree
+  prefix:
+    default: /usr/lib/basalt-ada
+    type: string
+    description: Runtime tree prefix (bin/, serve/, tools/, data/, .venv/)
+  command:
+    default: basalt-ada-inference
+    type: string
+    description: Command basename under /usr/bin
+  binaries:
+    default: "basalt basalt-bench basalt-vision basalt-device"
+    type: string
+    description: Built executables from bin/ to install
+  service_config:
+    default: "%h/.config/basalt-ada/basalt_config.json"
+    type: string
+    description: Config path passed to `serve` by the systemd user unit
+makedepends:
+  - uv
+package: |
+    cd "{{ workdir }}"
+    # Upstream has no install() rules: the executables land in the source tree's bin/.
+    install -d "$pkgdir/usr/bin"
+    for b in {{ binaries }}; do
+      install -Dm755 "bin/$b" "$pkgdir{{ prefix }}/bin/$b"
+      ln -sfn "{{ prefix }}/bin/$b" "$pkgdir/usr/bin/{{ command }}${b#basalt}"
+    done
+
+    # serve/ (the Python server), tools/ (on its sys.path), data/ (profiles, draft vocab, bench fixtures)
+    for d in serve tools data; do
+      cp -a "$d" "$pkgdir{{ prefix }}/"
+    done
+    find "$pkgdir{{ prefix }}" -name __pycache__ -type d -prune -exec rm -rf {} +
+
+    # The server's Python environment, matching upstream's release archive shape: a .venv
+    # beside the tree holding exactly the packages uv.lock pins. `basalt serve` finds it as
+    # its interpreter and `basalt doctor` checks it against the shipped uv.lock. uv is
+    # build-time only. A Python minor bump orphans site-packages under lib/pythonX.Y, so
+    # rebuild after one.
+    install -Dm644 pyproject.toml "$pkgdir{{ prefix }}/pyproject.toml"
+    install -m644 uv.lock "$pkgdir{{ prefix }}/uv.lock"
+    UV_PROJECT_ENVIRONMENT="$pkgdir{{ prefix }}/.venv" \
+      uv sync --locked --project "{{ workdir }}" --python /usr/bin/python3 --python-preference only-system
+    # Venv helper scripts bake the build-time path into their shebangs and VIRTUAL_ENV
+    # lines; point them at the installed location (bin/python is a symlink).
+    find "$pkgdir{{ prefix }}/.venv/bin" -type f -exec sed -i "s|$pkgdir/|{{ prefix }}/|g" {} +
+
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/{{ pkgname }}/LICENSE"
+    install -m644 THIRD_PARTY_LICENSES "$pkgdir{{ prefix }}/THIRD_PARTY_LICENSES"
+
+    # systemd --user reads units from here too, so enabling it is the only step left to the operator.
+    install -d "$pkgdir/usr/lib/systemd/user"
+    cat > "$pkgdir/usr/lib/systemd/user/basalt-ada-inference.service" <<'EOF'
+    [Unit]
+    Description=Basalt-Ada inference engine (headless OpenAI-compatible server)
+    Documentation=https://github.com/KurrynDev13/Basalt-Ada
+
+    [Service]
+    Type=exec
+    ExecStart=/usr/bin/{{ command }} serve --config {{ service_config }}
+    WorkingDirectory=%h
+
+    # serve replaces itself with .venv/bin/python running the server, which forks the engine
+    # as its child: one foreground tree, no daemonising and no pid file. SIGTERM is the
+    # server's own shutdown path. Large model loads are I/O bound, so allow a slow start.
+    TimeoutStartSec=900
+    TimeoutStopSec=120
+
+    Restart=on-failure
+    RestartSec=15
+
+    # The runtime tree is root-owned; keep Python bytecode caches writable.
+    Environment=PYTHONPYCACHEPREFIX=%h/.cache/basalt-ada/pycache
+    Environment=PYTHONUNBUFFERED=1
+
+    [Install]
+    WantedBy=default.target
+    EOF

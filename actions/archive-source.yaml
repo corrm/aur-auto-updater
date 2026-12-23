@@ -1,0 +1,31 @@
+name: archive-source
+description: Download a source tarball with its checksum and extract it into $srcdir/<pkgname>.
+inputs:
+  url:
+    required: true
+    type: string
+    description: Direct URL of the source archive
+  filename:
+    default: "{{ pkgname }}-{{ pkgver }}.tar.gz"
+    type: string
+    description: Local filename makepkg saves the archive as
+  sha256:
+    default: "{{ checksum }}"
+    type: string
+    description: Archive SHA256 (defaults to the checksum resolved from upstream)
+  strip_components:
+    default: 1
+    type: number
+    description: Leading path components to strip when extracting
+sources:
+  - "{{ filename }}::{{ url }}"
+source_checksums:
+  - "{{ sha256 }}"
+noextract:
+  - "{{ filename }}"
+outputs:
+  dir: "$srcdir/{{ pkgname }}"
+prepare: |
+    rm -rf "$srcdir/{{ pkgname }}"
+    mkdir -p "$srcdir/{{ pkgname }}"
+    tar -xf "$srcdir/{{ filename }}" -C "$srcdir/{{ pkgname }}" --strip-components={{ strip_components }}

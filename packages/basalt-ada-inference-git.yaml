@@ -1,0 +1,34 @@
+pkgname: basalt-ada-inference-git
+aur_repo: basalt-ada-inference-git
+arch: [x86_64]
+pkgdesc: Local inference engine optimized for NVIDIA Ada Lovelace (sm_89)
+url: https://github.com/KurrynDev13/Basalt-Ada
+license: [MIT]
+
+depends: [cuda, python]
+optdepends:
+  - "ffmpeg: video input"
+conflicts: [basalt-ada-inference, basalt-inference, basalt-inference-git]
+
+upstream:
+  provider: git
+  url: https://github.com/KurrynDev13/Basalt-Ada.git
+  branch: main
+
+type: actions
+steps:
+  - uses: git-source
+    id: source
+    name: Fetch source
+    with:
+      url: https://github.com/KurrynDev13/Basalt-Ada.git
+      ref: main
+  - uses: basalt-build
+    name: Build Basalt-Ada
+    with:
+      workdir: "{{ steps['source'].outputs.dir }}"
+      cuda_architectures: "89"
+  - uses: basalt-install
+    name: Install Basalt-Ada
+    with:
+      workdir: "{{ steps['source'].outputs.dir }}"
