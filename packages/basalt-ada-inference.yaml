@@ -9,7 +9,7 @@ depends: [cuda, python]
 optdepends:
   - "ffmpeg: video input"
 conflicts: [basalt, basalt-bin, basalt-ada-inference-git, basalt-inference, basalt-inference-git]
-provides: [basalt]
+provides: [basalt, basalt-bench, basalt-vision, basalt-device]
 
 upstream:
   provider: github
