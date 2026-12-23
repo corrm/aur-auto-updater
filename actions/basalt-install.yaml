@@ -10,7 +10,7 @@ inputs:
     type: string
     description: Runtime tree prefix (bin/, serve/, tools/, data/, .venv/)
   command:
-    default: basalt-ada-inference
+    default: basalt
     type: string
     description: Command basename under /usr/bin
   binaries:
