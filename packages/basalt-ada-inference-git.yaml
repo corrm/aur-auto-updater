@@ -8,7 +8,7 @@ license: [MIT]
 depends: [cuda, python]
 optdepends:
   - "ffmpeg: video input"
-conflicts: [basalt, basalt-bin, basalt-ada-inference, basalt-inference, basalt-inference-git]
+conflicts: [basalt-ada-inference, basalt-inference, basalt-inference-git]
 provides: [basalt, basalt-bench, basalt-vision, basalt-device]
 
 upstream:
