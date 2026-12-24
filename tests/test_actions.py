@@ -111,7 +111,8 @@ class TestRenderBedrockOnLinuxBin:
         assert '"libxft"' in self.out
         assert '"xorg-xrandr"' in self.out
         assert 'optdepends=("xorg-xwayland: launcher and game support in Wayland sessions")' in self.out
-        assert "BedrockOnLinux-2.0.0-x86_64.AppImage" in self.out
+        assert '_appimage="BedrockOnLinux-${pkgver}-x86_64.AppImage"' in self.out
+        assert ('source=("${url}/releases/download/v${pkgver}/${_appimage}")') in self.out
         assert "sha256sums=('abc123')" in self.out
 
     def test_appimage_integration(self) -> None:

@@ -110,12 +110,51 @@ def _asset_filename(url: str) -> str:
     return unquote(urlparse(url).path.rsplit("/", 1)[-1])
 
 
-def fetch_appimage_sources(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _symbolize_version(text: str, pkgver: str) -> str:
+    """Replace a literal version with ``${pkgver}`` so only pkgver/sums move on a bump.
+
+    Only an exact match is rewritten. A tag whose characters differ from the Arch pkgver
+    (e.g. upstream ``v0.10.0-ada.2`` normalised to ``0.10.0.ada.2``) stays concrete
+    because substituting pkgver there would point at a nonexistent URL.
+    """
+    if not pkgver:
+        return text
+    return text.replace(pkgver, "${pkgver}")
+
+
+def _symbolize_url(url: str, pkgver: str, pkg_url: str = "") -> str:
+    """Version-symbolic URL, reusing the PKGBUILD's ``${url}`` when it is the prefix."""
+    sym_url = _symbolize_version(url, pkgver)
+    base = pkg_url.rstrip("/")
+    if base and sym_url.startswith(base + "/"):
+        return "${url}" + sym_url[len(base):]
+    return sym_url
+
+
+def _source_entry(url: str, pkgver: str, name: str | None = None,
+                  arch: str | None = None, pkg_url: str = "") -> dict[str, Any]:
+    """Build a source entry: version-symbolic URL, and ``filename::`` only when needed.
+
+    makepkg saves a source under the URL's basename, so a ``filename::`` prefix is
+    redundant when that basename already is the desired source name.
+    """
+    sym_url = _symbolize_url(url, pkgver, pkg_url)
+    basename = _asset_filename(sym_url)
+    url_prefix = sym_url.rsplit("/", 1)[0] + "/" if "/" in sym_url else ""
+    if name is None:
+        return {"url": sym_url, "url_prefix": url_prefix, "name": basename, "prefix": False}
+    sym_name = _symbolize_version(name, pkgver)
+    compare_name = sym_name.replace("${arch}", arch or "")
+    return {"url": sym_url, "url_prefix": url_prefix, "name": sym_name,
+            "prefix": compare_name != basename}
+
+
+def fetch_arch_sources(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Resolve the release asset for every architecture the package declares.
 
     makepkg selects ``source_$CARCH``/``sha256sums_$CARCH`` per build, so a multi-arch
-    AppImage needs one download per architecture. A single shared source would install
-    (and run) the x86_64 binary on aarch64.
+    binary or AppImage needs one download per architecture. A single shared source would
+    install (and run) the x86_64 build on aarch64.
     """
     sources: dict[str, dict[str, Any]] = {}
     for arch in cfg["arch"]:
@@ -153,9 +192,11 @@ def render_pkgbuild(
     per-type Jinja template. Kept side-effect free so it can be called both to compare
     against the AUR's live PKGBUILD and to produce the final artifact.
     """
+    pkg_url = cfg.get("url", "")
+    source_url = _symbolize_url(download_url, pkgver, pkg_url)
     if cfg["type"] == "actions":
         from actions import render as render_actions
-        return render_actions(cfg, pkgver, pkgrel, download_url=download_url, checksum=checksum)
+        return render_actions(cfg, pkgver, pkgrel, download_url=source_url, checksum=checksum)
 
     project_root = Path(__file__).parent.parent
     tmpl_path = select_template(cfg)
@@ -166,6 +207,20 @@ def render_pkgbuild(
     debian_config = cfg.get("debian", {})
     appimage_config = cfg.get("appimage", {})
     binary_config = cfg.get("binary", {})
+    arch = cfg.get("arch") or ["x86_64"]
+    appimage_name = _symbolize_version(
+        appimage_config.get("appimage_name", f"{appimage_config.get('binary_name', 'app')}.AppImage"),
+        pkgver,
+    )
+    source_entry = _source_entry(download_url, pkgver, appimage_name, arch[0], pkg_url)
+    source_url = source_entry["url"]
+    enriched_arch_sources: dict[str, dict[str, Any]] = {}
+    for arch_name, src in (arch_sources or {}).items():
+        enriched_arch_sources[arch_name] = {
+            **src,
+            **_source_entry(src["url"], pkgver, src.get("name"), arch_name, pkg_url),
+            "sha256": src.get("sha256") or "SKIP",
+        }
 
     cfg_copy = {k: v for k, v in cfg.items() if k not in ("pypi", "npm", "appimage", "debian", "binary", "upstream", "install_files", "systemd_service", "shell_wrapper")}
     for key in ("depends", "makedepends", "options", "conflicts", "provides"):
@@ -175,11 +230,14 @@ def render_pkgbuild(
         pkgver=pkgver,
         pkgrel=pkgrel,
         download_url=download_url,
+        source_url=source_url,
+        source_url_prefix=source_entry["url_prefix"],
+        source_prefix=source_entry["prefix"],
         sha256=checksum,
         debian_config=debian_config,
         deb_version=debian_config.get("deb_version", ""),
         extract_method=debian_config.get("extract_method", "ar"),
-        appimage_name=appimage_config.get("appimage_name", f"{appimage_config.get('binary_name', 'app')}.AppImage"),
+        appimage_name=appimage_name,
         binary_name=cfg.get("npm", {}).get("binary_name", "") or appimage_config.get("binary_name", "") or binary_config.get("binary_name", ""),
         desktop=appimage_config.get("desktop", False),
         icons=appimage_config.get("icons", False),
@@ -190,7 +248,7 @@ def render_pkgbuild(
         install_files=cfg.get("install_files", []),
         systemd_service=cfg.get("systemd_service", ""),
         extract=(cfg.get("upstream", {}) or {}).get("extract", "none"),
-        arch_sources=arch_sources or {},
+        arch_sources=enriched_arch_sources,
     )
 
 
@@ -273,11 +331,11 @@ def build(pkgfile: str, dry_run: bool = False) -> dict[str, str] | None:
         print(f"[{pkgname}] 📦 Last known version: {last_version}")
 
     try:
-        # A multi-arch AppImage is one release asset per architecture; resolve them all
-        # and treat the first (the primary architecture) as the package's version.
+        # A multi-arch binary or AppImage is one release asset per architecture; resolve
+        # them all and treat the first (the primary architecture) as the package version.
         arch_sources = (
-            fetch_appimage_sources(cfg)
-            if cfg.get("type") == "appimage" and len(cfg.get("arch") or []) > 1
+            fetch_arch_sources(cfg)
+            if cfg.get("type") in ("appimage", "binary") and len(cfg.get("arch") or []) > 1
             else None
         )
         if arch_sources:

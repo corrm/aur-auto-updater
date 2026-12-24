@@ -25,17 +25,18 @@ conflicts=({% for d in conflicts %}"{{ d }}"{% if not loop.last %} {% endif %}{%
 provides=({{ provides | join(' ') }})
 {%- endif %}
 
-source=("{{ download_url }}")
+{%- if arch_sources %}
+{% for a, s in arch_sources.items() %}source_{{ a }}=("{{ s.url }}")
+sha256sums_{{ a }}=('{{ s.sha256 }}')
+{% endfor %}
+{%- else %}
+source=("{{ source_url }}")
 sha256sums=('{{ sha256 }}')
-
-{%- if extract == 'tar' or extract == 'zip' %}
+{%- endif %}
+{%- if extract == 'zip' %}
 
 prepare() {
-{%- if extract == 'tar' %}
-    tar -xf "${srcdir}/$(basename "${source}")"
-{%- elif extract == 'zip' %}
     unzip -q "${srcdir}/$(basename "${source}")"
-{%- endif %}
 }
 {%- endif %}
 

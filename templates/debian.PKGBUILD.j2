@@ -29,10 +29,10 @@ conflicts=({% for d in conflicts %}"{{ d }}"{% if not loop.last %} {% endif %}{%
 provides=({{ provides | join(' ') }})
 {%- endif %}
 
-source=("{{ download_url }}")
+source=("{{ source_url }}")
 sha256sums=('{{ sha256 }}')
 
-_debfile="$(basename '{{ download_url }}')"
+_debfile="$(basename "${source}")"
 
 prepare() {
     mkdir -p "${srcdir}/deb_contents"

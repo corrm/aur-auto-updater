@@ -27,15 +27,15 @@ provides=({{ provides | join(' ') }})
 {%- if arch_sources %}
 
 {% for a, s in arch_sources.items() %}_appimage_{{ a }}="{{ s.name }}"
-source_{{ a }}=("${_appimage_{{ a }}}::{{ s.url }}")
-sha256sums_{{ a }}=('{{ s.sha256 or "SKIP" }}')
+source_{{ a }}=("{% if s.prefix %}${_appimage_{{ a }}}::{{ s.url }}{% else %}{{ s.url_prefix }}${_appimage_{{ a }}}{% endif %}")
+sha256sums_{{ a }}=('{{ s.sha256 }}')
 {% endfor %}case "${CARCH}" in
 {% for a in arch_sources %}    {{ a }}) _appimage="${_appimage_{{ a }}}" ;;
 {% endfor %}esac
 {% else %}
 
 _appimage="{{ appimage_name }}"
-source=("${_appimage}::{{ download_url }}")
+source=("{% if source_prefix %}${_appimage}::{{ source_url }}{% else %}{{ source_url_prefix }}${_appimage}{% endif %}")
 sha256sums=('{{ sha256 }}')
 {% endif -%}
 noextract=("${_appimage}")

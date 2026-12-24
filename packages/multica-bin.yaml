@@ -28,8 +28,8 @@ provides:
 
 install_files:
   - source: LICENSE
-    dest: /usr/share/licenses/${pkgname}
+    dest: /usr/share/licenses/${pkgname}/LICENSE
     mode: "644"
   - source: README.md
-    dest: /usr/share/doc/${pkgname}
+    dest: /usr/share/doc/${pkgname}/README.md
     mode: "644"

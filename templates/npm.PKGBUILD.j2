@@ -36,7 +36,7 @@ provides=({{ provides | join(' ') }})
 
 {%- set _npm_name = npm_name if npm_name else pkgname %}
 _npm_name="{{ _npm_name }}"
-source=("{{ download_url }}")
+source=("{{ source_url }}")
 sha256sums=('{{ sha256 }}')
 
 prepare() {

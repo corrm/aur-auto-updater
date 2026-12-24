@@ -22,8 +22,8 @@ provides:
 
 install_files:
   - source: LICENSE
-    dest: /usr/share/licenses/graphify-bin
+    dest: /usr/share/licenses/graphify-bin/LICENSE
     mode: "644"
   - source: README.md
-    dest: /usr/share/doc/graphify-bin
+    dest: /usr/share/doc/graphify-bin/README.md
     mode: "644"

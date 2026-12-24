@@ -837,10 +837,11 @@ class TestInstallFiles:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.deb",
+            source_url="https://test.deb",
             sha256="abc123", extract_method="ar",
-            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg", "mode": "644"}]
+            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg/LICENSE", "mode": "644"}]
         )
-        assert 'install -Dm644 "LICENSE"' in rendered
+        assert 'install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/test-pkg/LICENSE"' in rendered
 
     def test_install_files_in_appimage_template(self) -> None:
         """Test that appimage template supports install_files"""
@@ -851,11 +852,13 @@ class TestInstallFiles:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], download_url="https://test.AppImage",
+            source_url="https://test.AppImage", source_url_prefix="https://test/",
+            source_prefix=False,
             sha256="abc123", appimage_name="test.AppImage",
             binary_name="test", desktop=False, icons=False,
-            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg", "mode": "644"}]
+            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg/LICENSE", "mode": "644"}]
         )
-        assert 'install -Dm644 "${srcdir}/LICENSE"' in rendered
+        assert 'install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/test-pkg/LICENSE"' in rendered
 
     def test_install_files_in_binary_template_with_extract(self) -> None:
         """Test that binary template with extract != none supports install_files"""
@@ -866,10 +869,11 @@ class TestInstallFiles:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.tar.gz",
+            source_url="https://test.tar.gz",
             sha256="abc123", extract="tar", binary_name="test",
-            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg", "mode": "644"}]
+            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg/LICENSE", "mode": "644"}]
         )
-        assert 'install -Dm644 "LICENSE"' in rendered
+        assert 'install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/test-pkg/LICENSE"' in rendered
 
     def test_install_files_in_binary_template_no_extract(self) -> None:
         """Test that binary template with extract=none does NOT include install_files"""
@@ -880,8 +884,9 @@ class TestInstallFiles:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.tar.gz",
+            source_url="https://test.tar.gz",
             sha256="abc123", extract="none", binary_name="test",
-            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg", "mode": "644"}]
+            install_files=[{"source": "LICENSE", "dest": "/usr/share/licenses/test-pkg/LICENSE", "mode": "644"}]
         )
         assert 'install -Dm644 "LICENSE"' not in rendered
 
@@ -933,7 +938,7 @@ class TestUrlProviderWithHeaders:
 
 
 class TestBinaryTemplateNoPrepare:
-    """Tests for binary template when extract=none (no prepare function)."""
+    """Tests for binary template extraction (makepkg extracts tar itself)."""
 
     def test_binary_template_no_prepare_when_extract_none(self) -> None:
         """Test that prepare() function is omitted when extract=none"""
@@ -944,13 +949,14 @@ class TestBinaryTemplateNoPrepare:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.tar.gz",
+            source_url="https://test.tar.gz",
             sha256="abc123", extract="none", binary_name="test",
             install_files=[]
         )
         assert 'prepare()' not in rendered
 
-    def test_binary_template_has_prepare_when_extract_tar(self) -> None:
-        """Test that prepare() function is included when extract=tar"""
+    def test_binary_template_no_prepare_when_extract_tar(self) -> None:
+        """makepkg extracts tar sources automatically; no manual tar -xf."""
         from jinja2 import Template
         template = Template(open('templates/binary.PKGBUILD.j2').read())
         rendered = template.render(
@@ -958,11 +964,12 @@ class TestBinaryTemplateNoPrepare:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.tar.gz",
+            source_url="https://test.tar.gz",
             sha256="abc123", extract="tar", binary_name="test",
             install_files=[]
         )
-        assert 'prepare()' in rendered
-        assert 'tar -xf' in rendered
+        assert 'prepare()' not in rendered
+        assert 'tar -xf' not in rendered
 
     def test_binary_template_has_prepare_when_extract_zip(self) -> None:
         """Test that prepare() function is included when extract=zip"""
@@ -973,6 +980,7 @@ class TestBinaryTemplateNoPrepare:
             pkgdesc="Test", arch=["x86_64"], url="https://test.com",
             license=["MIT"], depends=[], makedepends=[], options=[],
             conflicts=[], provides=[], download_url="https://test.zip",
+            source_url="https://test.zip",
             sha256="abc123", extract="zip", binary_name="test",
             install_files=[]
         )
@@ -1401,10 +1409,10 @@ class TestMultiArchAppImage:
 
     def test_each_architecture_gets_its_own_source(self) -> None:
         pkgbuild = self.render(self.SOURCES)
-        assert ('source_x86_64=("${_appimage_x86_64}::'
-                "https://example.com/v1.0/Demo-1.0-x86_64.AppImage\")") in pkgbuild
-        assert ('source_aarch64=("${_appimage_aarch64}::'
-                "https://example.com/v1.0/Demo-1.0-aarch64.AppImage\")") in pkgbuild
+        assert ('source_x86_64=("${url}/v${pkgver}/${_appimage_x86_64}")') in pkgbuild
+        assert ('source_aarch64=("${url}/v${pkgver}/${_appimage_aarch64}")') in pkgbuild
+        # The URL basename is the source name, so no filename:: prefix is needed.
+        assert "::" not in pkgbuild
         # No single shared source/sum pair may survive.
         assert not re.search(r"^(source|sha256sums)=", pkgbuild, re.MULTILINE)
 
@@ -1443,7 +1451,7 @@ class TestMultiArchAppImage:
             return ("1.0", f"https://example.com/v1.0/Demo-1.0-{arch}.AppImage", 7, arch)
 
         monkeypatch.setattr(build_module, "fetch", fake_fetch)
-        sources = build_module.fetch_appimage_sources(self.CFG)
+        sources = build_module.fetch_arch_sources(self.CFG)
 
         assert seen == ["x86_64", "aarch64"]
         assert sources["aarch64"]["name"] == "Demo-${pkgver}-aarch64.AppImage"
@@ -1459,7 +1467,7 @@ class TestMultiArchAppImage:
             lambda cfg: (next(tags), "https://example.com/x.AppImage", None, None))
 
         with pytest.raises(RuntimeError, match="different releases"):
-            build_module.fetch_appimage_sources(self.CFG)
+            build_module.fetch_arch_sources(self.CFG)
 
     def test_irori_bin_publishes_both_architectures(self, monkeypatch: Any) -> None:
         """End to end: the config reaches render() with a source for each architecture."""
@@ -1481,5 +1489,64 @@ class TestMultiArchAppImage:
 
         pkgbuild = (repo / "build" / "irori-bin" / "PKGBUILD").read_text()
         assert "arch=(x86_64 aarch64)" in pkgbuild
-        assert "Irori-1.4.1-aarch64.AppImage" in pkgbuild
+        assert ('source_aarch64=("https://github.com/irori-app/irori/releases/'
+                'download/v${pkgver}/${_appimage_aarch64}")') in pkgbuild
         assert f"sha256sums_aarch64=('{'aarch64' * 8}')" in pkgbuild
+
+
+class TestMultiArchBinary:
+    """A multi-arch tarball package needs a source per architecture too."""
+
+    CFG: dict[str, Any] = {
+        "pkgname": "demo-bin",
+        "aur_repo": "demo-bin",
+        "type": "binary",
+        "arch": ["x86_64", "aarch64"],
+        "pkgdesc": "demo",
+        "url": "https://example.com",
+        "license": ["MIT"],
+        "binary": {"binary_name": "demo"},
+        "upstream": {"provider": "github", "repo": "owner/demo",
+                     "asset_regex": r"^demo-${pkgver}-linux-${arch}\.tar\.gz$",
+                     "extract": "tar"},
+    }
+
+    SOURCES: dict[str, dict[str, Any]] = {
+        "x86_64": {
+            "name": "demo-${pkgver}-linux-amd64.tar.gz",
+            "url": "https://example.com/v1.0/demo-1.0-linux-amd64.tar.gz",
+            "sha256": "a" * 64,
+        },
+        "aarch64": {
+            "name": "demo-${pkgver}-linux-arm64.tar.gz",
+            "url": "https://example.com/v1.0/demo-1.0-linux-arm64.tar.gz",
+            "sha256": "b" * 64,
+        },
+    }
+
+    def test_each_architecture_gets_its_own_source_and_sum(self) -> None:
+        pkgbuild = build_module.render_pkgbuild(
+            self.CFG, "1.0", 1, "https://example.com/ignored.tar.gz", "ignored", self.SOURCES)
+        assert ('source_x86_64=("${url}/v${pkgver}/'
+                "demo-${pkgver}-linux-amd64.tar.gz\")") in pkgbuild
+        assert ('source_aarch64=("${url}/v${pkgver}/'
+                "demo-${pkgver}-linux-arm64.tar.gz\")") in pkgbuild
+        assert f"sha256sums_x86_64=('{'a' * 64}')" in pkgbuild
+        assert f"sha256sums_aarch64=('{'b' * 64}')" in pkgbuild
+        assert not re.search(r"^(source|sha256sums)=", pkgbuild, re.MULTILINE)
+        assert "::" not in pkgbuild
+
+    def test_tar_source_needs_no_prepare(self) -> None:
+        pkgbuild = build_module.render_pkgbuild(
+            self.CFG, "1.0", 1, "https://example.com/ignored.tar.gz", "ignored", self.SOURCES)
+        assert "prepare()" not in pkgbuild
+        assert "tar -xf" not in pkgbuild
+
+    def test_single_arch_binary_source_is_symbolic(self) -> None:
+        cfg = {**self.CFG, "arch": ["x86_64"]}
+        pkgbuild = build_module.render_pkgbuild(
+            cfg, "1.0", 1,
+            "https://example.com/v1.0/demo-1.0-linux-amd64.tar.gz", "a" * 64)
+        assert ('source=("${url}/v${pkgver}/'
+                "demo-${pkgver}-linux-amd64.tar.gz\")") in pkgbuild
+        assert "::" not in pkgbuild

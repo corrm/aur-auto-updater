@@ -355,7 +355,8 @@
           },
           "dest": {
             "type": "string",
-            "description": "Destination path (e.g., /usr/share/licenses/)."
+            "pattern": "^/.*[^/]$",
+            "description": "Destination file path including the filename (e.g., /usr/share/licenses/foo/LICENSE), not a directory."
           },
           "mode": {
             "type": "string",
